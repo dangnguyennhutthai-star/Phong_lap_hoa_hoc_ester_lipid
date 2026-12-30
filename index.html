@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Ester–Lipid AR Lab · Phòng Thí Nghiệm Hóa Học 12 3D</title>
+  <meta name="description" content="Phòng thí nghiệm AR 3D tương tác bằng thao tác tay qua camera dành cho Chương 1 Hóa học 12: Ester – Lipid. Cầm lọ, rót hóa chất, đun nóng và quan sát phản ứng theo thời gian thực." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1520'/%3E%3Cpath d='M12 6h8M13 6v6.5L7.5 22.8A2 2 0 0 0 9.2 26h13.6a2 2 0 0 0 1.7-3.2L19 12.5V6' fill='none' stroke='%2322d3ee' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M10.5 19.5h11' stroke='%2322d3ee' stroke-width='2' stroke-linecap='round' opacity='.75'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+  <!-- Import map for Three.js ESM modules -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <!-- Full-bleed AR Layers -->
+  <div id="stage-container">
+    <!-- Live webcam video feed (mirrored for natural AR interaction) -->
+    <video id="ar-video" autoplay playsinline muted></video>
+    <!-- Subtle vignette for HUD readability over camera -->
+    <div id="camera-vignette" class="hidden"></div>
+    <!-- Main 3D WebGL Canvas (transparent when AR camera is active) -->
+    <canvas id="three-canvas"></canvas>
+    <!-- 2D Hand skeleton & gesture reticle overlay -->
+    <canvas id="hand-canvas"></canvas>
+
+    <!-- Floating chemical tooltip (tracks hovered/grabbed 3D bottle) -->
+    <div id="bottle-tooltip" class="hidden" role="tooltip">
+      <div class="tooltip-formula" id="tooltip-formula">CH₃COOH</div>
+      <div class="tooltip-name" id="tooltip-name">Axit axetic</div>
+      <div class="tooltip-meta" id="tooltip-meta">Dung dịch không màu · Mùi giấm</div>
+    </div>
+
+    <!-- Floating pour ring indicator -->
+    <div id="pour-indicator" class="hidden">
+      <svg viewBox="0 0 64 64" width="64" height="64">
+        <circle cx="32" cy="32" r="26" class="pour-ring-bg"></circle>
+        <circle cx="32" cy="32" r="26" class="pour-ring-fill" id="pour-ring-fill"></circle>
+      </svg>
+      <span id="pour-label">Đang rót</span>
+    </div>
+
+    <!-- Center beaker live badge -->
+    <div id="beaker-hud">
+      <div class="beaker-stat">
+        <span class="stat-icon">🌡</span>
+        <span id="temp-readout" class="mono">25°C</span>
+      </div>
+      <div class="beaker-divider"></div>
+      <div class="beaker-stat">
+        <span class="stat-icon">🧪</span>
+        <span id="volume-readout" class="mono">0 mL</span>
+      </div>
+      <div class="beaker-divider"></div>
+      <div class="beaker-stat" id="phase-status">
+        <span class="phase-dot" id="phase-dot"></span>
+        <span id="phase-text">Trống</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Top Navigation Bar -->
+  <header id="top-bar">
+    <div class="brand-cluster">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 28 28" width="22" height="22" fill="none">
+          <path d="M10.5 4h7M11.5 4v6.2L5.6 20.6A2.2 2.2 0 0 0 7.5 24h13a2.2 2.2 0 0 0 1.9-3.4L16.5 10.2V4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M8.5 17.5h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" opacity="0.7"/>
+          <circle cx="12" cy="20.5" r="1.2" fill="currentColor"/>
+          <circle cx="16.5" cy="19.5" r="0.9" fill="currentColor" opacity="0.75"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1 class="brand-title">Ester–Lipid AR Lab</h1>
+        <p class="brand-sub">Hóa học 12 · Chương 1 · Thao tác tay 3D</p>
+      </div>
+    </div>
+
+    <div class="top-status">
+      <button id="btn-camera" class="pill-btn primary-pill" title="Bật/tắt camera AR nhận diện bàn tay">
+        <span class="status-dot" id="camera-dot"></span>
+        <span id="camera-btn-label">Bật Camera AR</span>
+      </button>
+      <div id="hand-status-badge" class="status-chip" title="Trạng thái nhận diện thao tác tay">
+        <span id="hand-gesture-icon">🖱️</span>
+        <span id="hand-gesture-text">Chế độ chuột</span>
+      </div>
+      <button id="btn-molecules" class="icon-btn" title="Xem cấu trúc phân tử 3D">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="2.8"/>
+          <circle cx="5.5" cy="7.5" r="2"/>
+          <circle cx="18.5" cy="7.5" r="2"/>
+          <circle cx="12" cy="20" r="2"/>
+          <path d="M7.3 8.7 9.7 10.4M16.7 8.7l-2.4 1.7M12 14.8V18"/>
+        </svg>
+        <span class="btn-label-desktop">Phân tử 3D</span>
+      </button>
+      <button id="btn-guide" class="icon-btn" title="Hướng dẫn thí nghiệm & cử chỉ tay">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M9.6 9.3a2.6 2.6 0 1 1 3.7 2.4c-.9.4-1.3 1-1.3 1.9M12 17h.01"/>
+        </svg>
+      </button>
+      <button id="btn-sound" class="icon-btn" title="Bật/tắt âm thanh phòng thí nghiệm" aria-pressed="true">
+        <svg id="sound-icon-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M11 5 6 9H3v6h3l5 4V5z"/>
+          <path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a9.5 9.5 0 0 1 0 14"/>
+        </svg>
+        <svg id="sound-icon-off" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M11 5 6 9H3v6h3l5 4V5z"/>
+          <path d="m22 9-6 6M16 9l6 6"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Left Collapsible Panel: Guided Experiments (Thí nghiệm mẫu Chương 1) -->
+  <aside id="left-panel" class="glass-panel">
+    <div class="panel-header">
+      <span class="panel-title">Thí nghiệm mẫu</span>
+      <button id="btn-toggle-left" class="panel-collapse-btn" title="Thu gọn/mở rộng">‹</button>
+    </div>
+    <div class="panel-body">
+      <div id="experiment-list" class="experiment-list"></div>
+      <div id="active-recipe-card" class="recipe-card hidden">
+        <div class="recipe-head">
+          <span class="recipe-badge" id="recipe-badge">Đang thực hiện</span>
+          <button id="btn-clear-recipe" class="text-link-btn">Bỏ chọn</button>
+        </div>
+        <h3 id="recipe-title" class="recipe-title"></h3>
+        <div id="recipe-steps" class="recipe-steps"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Right Collapsible Panel: Reaction Info & Contents -->
+  <aside id="right-panel" class="glass-panel">
+    <div class="panel-header">
+      <span class="panel-title">Kết quả & Cốc phản ứng</span>
+      <button id="btn-toggle-right" class="panel-collapse-btn" title="Thu gọn/mở rộng">›</button>
+    </div>
+    <div class="panel-body">
+      <!-- Contents inside the central beaker -->
+      <section class="panel-section">
+        <div class="section-label">Chất trong cốc</div>
+        <div id="beaker-contents-list" class="chip-grid">
+          <span class="empty-hint">Hãy chụm tay (hoặc kéo) một lọ hóa chất đổ vào cốc ở giữa.</span>
+        </div>
+      </section>
+
+      <!-- Active Reaction Feedback -->
+      <section class="panel-section" id="reaction-section">
+        <div class="section-label-row">
+          <span class="section-label">Phản ứng hiện tại</span>
+          <span id="reaction-progress-pct" class="mono muted-small"></span>
+        </div>
+        <div id="reaction-card" class="reaction-card idle">
+          <div class="rx-name" id="rx-name">Chưa có phản ứng</div>
+          <div class="rx-equation mono" id="rx-equation">Chọn thí nghiệm hoặc tự pha hóa chất</div>
+          <div class="rx-progress-wrap hidden" id="rx-progress-wrap">
+            <div class="rx-progress-bar" id="rx-progress-bar"></div>
+          </div>
+          <p class="rx-phenomenon" id="rx-phenomenon">
+            Thử kết hợp <strong>CH₃COOH + C₂H₅OH + H₂SO₄ đặc</strong> rồi nhấn <strong>Đun nóng</strong> để điều chế ester mùi dứa!
+          </p>
+          <div class="rx-hint hidden" id="rx-hint"></div>
+        </div>
+      </section>
+
+      <!-- Reaction History Log -->
+      <section class="panel-section">
+        <div class="section-label">Nhật ký quan sát</div>
+        <ul id="event-log" class="event-log"></ul>
+      </section>
+    </div>
+  </aside>
+
+  <!-- Bottom Action Dock -->
+  <footer id="bottom-dock">
+    <div class="dock-inner">
+      <button id="btn-heat" class="dock-btn" aria-pressed="false" title="Bật/tắt đèn cồn đun cách thủy">
+        <span class="dock-icon">🔥</span>
+        <span class="dock-label">Đun nóng (t°)</span>
+      </button>
+      <button id="btn-shake" class="dock-btn" title="Lắc cốc để trộn và tăng tốc phản ứng">
+        <span class="dock-icon">🫗</span>
+        <span class="dock-label">Lắc cốc</span>
+      </button>
+      <button id="btn-extra-shelf" class="dock-btn" aria-pressed="false" title="Chuyển giữa kệ hóa chất chính và kệ phụ (NaCl, Cu(OH)₂)">
+        <span class="dock-icon">🧴</span>
+        <span class="dock-label" id="shelf-label">Kệ mở rộng</span>
+      </button>
+      <button id="btn-reset" class="dock-btn danger-btn" title="Đổ bỏ hỗn hợp và rửa sạch cốc">
+        <span class="dock-icon">↺</span>
+        <span class="dock-label">Rửa cốc</span>
+      </button>
+    </div>
+    <div id="gesture-strip" class="gesture-strip">
+      <span><strong>Chụm 🤏</strong> Cầm lọ</span>
+      <span class="sep">·</span>
+      <span><strong>Đưa trên cốc</strong> Nghiêng rót</span>
+      <span class="sep">·</span>
+      <span><strong>Xòe tay ✋</strong> Thả lọ</span>
+      <span class="sep">·</span>
+      <span><strong>✌ Hai ngón</strong> Đun nóng</span>
+    </div>
+  </footer>
+
+  <!-- Toast notification for instant chemistry feedback -->
+  <div id="toast-container" aria-live="polite"></div>
+
+  <!-- Welcome / AR Mode Choice Overlay -->
+  <div id="welcome-overlay">
+    <div class="welcome-card">
+      <div class="welcome-badge">Chương 1 · Hóa học 12 · AR 3D</div>
+      <h2 class="welcome-title">Thao tác trực tiếp với Ester &amp; Lipid qua Camera</h2>
+      <p class="welcome-desc">
+        Sử dụng camera để nhận diện bàn tay theo thời gian thực: chụm ngón để cầm lọ hóa chất 3D, đưa lên trên cốc để rót, bật đèn cồn đun cách thủy và quan sát hiện tượng tách lớp, xà phòng hóa, mất màu brom ngay trước mắt.
+      </p>
+
+      <div class="welcome-features">
+        <div class="wf-item">
+          <span class="wf-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#22d3ee" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8a6 6 0 0 0 12 0v-3a2 2 0 0 0-4 0"/>
+            </svg>
+          </span>
+          <div>
+            <strong>Cầm &amp; rót bằng tay</strong>
+            <span>MediaPipe Hands theo dõi 21 khớp mượt mà</span>
+          </div>
+        </div>
+        <div class="wf-item">
+          <span class="wf-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#34d399" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 3h6M10 3v6.5L5.2 18.6A1.8 1.8 0 0 0 6.8 21h10.4a1.8 1.8 0 0 0 1.6-2.4L14 9.5V3"/>
+              <path d="M7.5 16h9"/>
+            </svg>
+          </span>
+          <div>
+            <strong>12 hóa chất chuẩn SGK</strong>
+            <span>Este, Axit, Ancol, Tristearin, Triolein, Br₂, NaOH…</span>
+          </div>
+        </div>
+        <div class="wf-item">
+          <span class="wf-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#f59e0b" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="2.5"/>
+              <ellipse cx="12" cy="12" rx="9" ry="3.8" transform="rotate(30 12 12)"/>
+              <ellipse cx="12" cy="12" rx="9" ry="3.8" transform="rotate(-30 12 12)"/>
+            </svg>
+          </span>
+          <div>
+            <strong>Hiện tượng đa pha 3D</strong>
+            <span>Tách lớp lỏng, bánh xà phòng nổi, phức xanh thẫm</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="cdn-warning" class="cdn-warning hidden">
+        Không thể tải thư viện đồ họa Three.js từ CDN. Hãy kiểm tra kết nối Internet khi mở ứng dụng để chạy cảnh 3D và nhận diện tay AR.
+      </div>
+
+      <div class="welcome-actions">
+        <button id="btn-start-ar" class="cta-btn primary-cta">
+          <span>Bật Camera AR &amp; Bắt đầu</span>
+        </button>
+        <button id="btn-start-studio" class="cta-btn secondary-cta">
+          <span>Dùng chế độ chuột / cảm ứng</span>
+        </button>
+      </div>
+      <p class="welcome-note">
+        Hình ảnh camera được xử lý cục bộ ngay trên trình duyệt của bạn, không gửi đi đâu.
+      </p>
+    </div>
+  </div>
+
+  <!-- Guide Modal -->
+  <div id="guide-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="guide-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="guide-modal-title">Hướng dẫn thao tác AR &amp; Cử chỉ tay</h2>
+        <button id="btn-close-guide" class="modal-close" aria-label="Đóng">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="gesture-guide-grid">
+          <div class="gg-item">
+            <div class="gg-emoji">🤏</div>
+            <div>
+              <strong>Chụm ngón cái &amp; trỏ (Pinch)</strong>
+              <p>Đưa con trỏ tay vào một lọ hóa chất 3D rồi chụm hai ngón để cầm lọ lên.</p>
+            </div>
+          </div>
+          <div class="gg-item">
+            <div class="gg-emoji">🫗</div>
+            <div>
+              <strong>Đưa lên trên cốc ở giữa</strong>
+              <p>Lọ sẽ tự động nghiêng và rót dòng chất lỏng vào cốc phản ứng kèm hiệu ứng âm thanh.</p>
+            </div>
+          </div>
+          <div class="gg-item">
+            <div class="gg-emoji">✋</div>
+            <div>
+              <strong>Xòe bàn tay (Open Palm)</strong>
+              <p>Thả lọ đang cầm để lọ nhẹ nhàng quay về đúng vị trí trên kệ.</p>
+            </div>
+          </div>
+          <div class="gg-item">
+            <div class="gg-emoji">✌️</div>
+            <div>
+              <strong>Giơ 2 ngón tay (Victory)</strong>
+              <p>Giữ trong 0,8 giây để bật/tắt nhanh đèn cồn đun cách thủy (t°).</p>
+            </div>
+          </div>
+          <div class="gg-item">
+            <div class="gg-emoji">↔️</div>
+            <div>
+              <strong>Lắc tay ngang qua cốc</strong>
+              <p>Lắc nhanh bàn tay phía trước cốc để khuấy đều hỗn hợp và tăng tốc phản ứng.</p>
+            </div>
+          </div>
+          <div class="gg-item">
+            <div class="gg-emoji">🖱️</div>
+            <div>
+              <strong>Chuột / Cảm ứng (dự phòng)</strong>
+              <p>Luôn dùng được bất cứ lúc nào: kéo lọ thả vào cốc để rót, nhấn nút đèn cồn để đun.</p>
+            </div>
+          </div>
+        </div>
+        <div class="safety-note">
+          <strong>Lưu ý thực tế:</strong> Trong phòng thí nghiệm thật, khi làm thí nghiệm với <code>H₂SO₄ đặc</code>, <code>NaOH</code> đặc và <code>Br₂</code> cần đeo kính bảo hộ, găng tay và làm trong tủ hút.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3D Molecule Viewer Modal -->
+  <div id="molecule-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="molecule-modal-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2 id="molecule-modal-title">Cấu trúc phân tử 3D · Chương 1 Ester – Lipid</h2>
+        <button id="btn-close-molecule" class="modal-close" aria-label="Đóng">×</button>
+      </div>
+      <div class="molecule-layout">
+        <div class="molecule-sidebar" id="molecule-list"></div>
+        <div class="molecule-stage-wrap">
+          <canvas id="molecule-canvas"></canvas>
+          <div class="molecule-legend">
+            <span><i style="background:#374151"></i> C</span>
+            <span><i style="background:#ef4444"></i> O</span>
+            <span><i style="background:#f1f5f9"></i> H</span>
+            <span><i style="background:#b45309"></i> Br</span>
+          </div>
+          <div class="molecule-info-bar">
+            <div>
+              <div class="mol-name" id="mol-info-name">Ethyl acetate</div>
+              <div class="mol-formula mono" id="mol-info-formula">CH₃COOC₂H₅</div>
+            </div>
+            <p class="mol-desc" id="mol-info-desc">Phân tử có nhóm chức -COO-. Mùi thơm hoa quả dễ chịu, ít tan trong nước.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+  <script>
+    setTimeout(() => {
+      if (!window.__ESTER_LAB_READY__) {
+        const warn = document.getElementById('cdn-warning');
+        if (warn) warn.classList.remove('hidden');
+      }
+    }, 2200);
+  </script>
+</body>
+</html>
